@@ -19,10 +19,11 @@ textarea{flex:1;resize:none;min-width:120px}
 dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(94vw,500px)}
 dialog input{width:100%;margin:4px 0}a{color:inherit}
 </style></head><body>
-<header><select id="chats"></select><button id="novo">Nova</button><button id="del">Apagar</button><button id="cfg">Chaves</button><button id="inst" class="go">Instalar</button><div id="ais"></div></header>
+<header><select id="chats"></select><button id="novo">Nova</button><button id="del">Apagar</button><button id="cfg">Chaves</button><button id="ver">Estado</button><button id="inst" class="go">Instalar</button><div id="ais"></div></header>
 <main id="log"></main>
 <footer><small id="st"></small><label><button id="foto">Foto</button><input id="file" type="file" accept="image/*" hidden></label><button id="img">Criar imagem</button><textarea id="txt" rows="2" placeholder="Escreve aqui"></textarea><button id="send" class="go">Enviar</button></footer>
 <dialog id="dlg"><h3>As tuas chaves</h3><p>Ficam guardadas só neste aparelho. Nunca as coloques no GitHub.</p><div id="keys"></div><button id="ok" class="go">Guardar</button></dialog>
+<dialog id="stats"><h3>Estado das IAs</h3><div id="sl"></div><p><small>Conta só os pedidos deste aparelho, hoje. A hora de recuperação é uma estimativa: se o limite for o diário, pode demorar até ao dia seguinte.</small></p><button id="fechar" class="go">Voltar</button></dialog>
 <script>
 const P=[
 {id:'gemini',n:'Gemini',url:'https://aistudio.google.com/apikey',h:'Entra com a conta Google, carrega em "Create API key" e copia.'},
@@ -43,7 +44,15 @@ function draw(){
   m.c.split('```').forEach((s,i)=>{if(i%2){const code=s.replace(/^[\w+-]*\n/,'');const b=el('button','Copiar código');b.onclick=()=>navigator.clipboard.writeText(code);d.append(el('pre',code),b)}else if(s)d.append(el('span',s))});
   if(m.by)d.append(el('small',m.by));L.append(d)}
  L.scrollTop=L.scrollHeight}
-async function api(url,opt){const r=await fetch(url,{...opt,signal:AbortSignal.timeout(60000)});if(!r.ok)throw Error('erro '+r.status);return r.json()}
+let S={};try{S=JSON.parse(localStorage.stats||'{}')}catch(e){}
+function st(){const d=new Date().toDateString();if(S.day!=d)S={day:d,n:{},ok:{},until:S.until||{}};return S}
+const keep=()=>localStorage.stats=JSON.stringify(S),cold=id=>(st().until[id]||0)>Date.now();
+const count=(k,id)=>{const x=st();x[k][id]=(x[k][id]||0)+1;keep()};
+function showStats(){$('sl').replaceChildren(...P.slice(0,3).map(p=>{const x=st(),d=el('div'),u=x.until[p.id];
+ d.append(el('h4',p.n),el('div','Pedidos hoje: '+(x.n[p.id]||0)+' (com resposta: '+(x.ok[p.id]||0)+')'),el('div',!K[p.id]?'Sem chave':cold(p.id)?'Em recuperação até cerca das '+new Date(u).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}):'Disponível'));return d}))}
+$('ver').onclick=()=>{showStats();$('stats').showModal()};$('fechar').onclick=()=>$('stats').close();
+setInterval(()=>$('stats').open&&showStats(),15000);
+async function api(url,opt){const r=await fetch(url,{...opt,signal:AbortSignal.timeout(60000)});if(!r.ok){const e=Error('erro '+r.status);e.status=r.status;e.wait=+r.headers.get('retry-after')||0;throw e}return r.json()}
 async function models(id){
  if(id=='or')return['openrouter/free'];
  if(id=='gemini'){const j=await api('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':K.gemini}});
@@ -66,10 +75,12 @@ async function send(){
  busy=true;const c=chats[cur];c.m.push({r:'user',c:t,img:photo});if(c.m.length==1)c.t=t.slice(0,30)||'Foto';
  const hasImg=!!photo;photo=null;$('foto').textContent='Foto';$('txt').value='';draw();save();
  const h=c.m.slice(-20).filter(m=>!m.gen),fails=[];let done=false;
- for(const p of P.slice(0,3)){if(done)break;if(!K[p.id]||(hasImg&&p.id=='groq'))continue;
+ const list=P.slice(0,3);
+ for(const p of [...list.filter(p=>!cold(p.id)),...list.filter(p=>cold(p.id))]){let wait=0;if(done)break;if(!K[p.id]||(hasImg&&p.id=='groq'))continue;
   active=p.id;draw();$('st').textContent='A perguntar ao '+p.n+'…';
-  try{for(const model of await models(p.id)){try{const a=await ask(p.id,model,h);if(!a)throw Error('resposta vazia');c.m.push({r:'assistant',c:a,by:p.n+' ('+model+')'});done=true;break}catch(e){fails.push(p.n+' '+model+': '+e.message)}}}
-  catch(e){fails.push(p.n+': '+e.message)}}
+  try{for(const model of await models(p.id)){try{count('n',p.id);const a=await ask(p.id,model,h);if(!a)throw Error('resposta vazia');c.m.push({r:'assistant',c:a,by:p.n+' ('+model+')'});done=true;count('ok',p.id);delete S.until[p.id];keep();break}catch(e){if(e.status==429)wait=Math.max(wait,e.wait||300);fails.push(p.n+' '+model+': '+e.message)}}}
+  catch(e){if(e.status==429)wait=e.wait||300;fails.push(p.n+': '+e.message)}
+  if(!done&&wait){st().until[p.id]=Date.now()+wait*1000;keep()}}
  $('st').textContent=done?'':'Nenhuma respondeu. '+fails.slice(-3).join('; ')+'. Erro 429 é limite: tenta mais tarde.';
  busy=false;draw();save()}
 $('send').onclick=send;

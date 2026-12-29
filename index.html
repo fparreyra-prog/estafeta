@@ -23,7 +23,7 @@ dialog input{width:100%;margin:4px 0}a{color:inherit}
 <main id="log"></main>
 <footer><small id="st"></small><label><button id="foto">Foto</button><input id="file" type="file" accept="image/*" hidden></label><button id="img">Criar imagem</button><textarea id="txt" rows="2" placeholder="Escreve aqui"></textarea><button id="send" class="go">Enviar</button></footer>
 <dialog id="dlg"><h3>As tuas chaves</h3><p>Ficam guardadas só neste aparelho. Nunca as coloques no GitHub.</p><div id="keys"></div><button id="ok" class="go">Guardar</button></dialog>
-<dialog id="stats"><h3>Estado das IAs</h3><div id="sl"></div><p><small>Conta só os pedidos deste aparelho, hoje. A hora de recuperação é uma estimativa: se o limite for o diário, pode demorar até ao dia seguinte.</small></p><button id="fechar" class="go">Voltar</button></dialog>
+<dialog id="stats"><h3>Estado das IAs</h3><div id="sl"></div><p><small>As estimativas contam só os pedidos deste aparelho, hoje. A hora de recuperação é uma estimativa: se o limite for o diário, pode demorar até ao dia seguinte.</small></p><button id="fechar" class="go">Voltar</button></dialog>
 <script>
 const P=[
 {id:'gemini',n:'Gemini',url:'https://aistudio.google.com/apikey',h:'Entra com a conta Google, carrega em "Create API key" e copia.'},
@@ -48,11 +48,27 @@ let S={};try{S=JSON.parse(localStorage.stats||'{}')}catch(e){}
 function st(){const d=new Date().toDateString();if(S.day!=d)S={day:d,n:{},ok:{},until:S.until||{}};return S}
 const keep=()=>localStorage.stats=JSON.stringify(S),cold=id=>(st().until[id]||0)>Date.now();
 const count=(k,id)=>{const x=st();x[k][id]=(x[k][id]||0)+1;keep()};
-function showStats(){$('sl').replaceChildren(...P.slice(0,3).map(p=>{const x=st(),d=el('div'),u=x.until[p.id];
- d.append(el('h4',p.n),el('div','Pedidos hoje: '+(x.n[p.id]||0)+' (com resposta: '+(x.ok[p.id]||0)+')'),el('div',!K[p.id]?'Sem chave':cold(p.id)?'Em recuperação até cerca das '+new Date(u).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}):'Disponível'));return d}))}
-$('ver').onclick=()=>{showStats();$('stats').showModal()};$('fechar').onclick=()=>$('stats').close();
-setInterval(()=>$('stats').open&&showStats(),15000);
-async function api(url,opt){const r=await fetch(url,{...opt,signal:AbortSignal.timeout(60000)});if(!r.ok){const e=Error('erro '+r.status);e.status=r.status;e.wait=+r.headers.get('retry-after')||0;throw e}return r.json()}
+let LIM={gemini:20,groq:1000,or:50};try{Object.assign(LIM,JSON.parse(localStorage.lim||'{}'))}catch(e){}
+let ORQ=null;
+function showStats(){let sum=[0,0,0];
+ const cards=P.slice(0,3).map(p=>{const x=st(),d=el('div'),u=x.until[p.id];
+  let total=LIM[p.id],used=x.n[p.id]||0,left=Math.max(0,total-used),real=false;
+  const q=p.id=='or'?ORQ:p.id=='groq'&&x.groq?{limit:x.groq.l,remaining:x.groq.r,used:x.groq.l-x.groq.r}:null;
+  if(q){total=q.limit;used=q.used;left=q.remaining;real=true}
+  d.append(el('h4',p.n));
+  if(!K[p.id]){d.append(el('div','Sem chave'));return d}
+  sum[0]+=left;sum[1]+=used;sum[2]+=total;
+  d.append(el('div','Restam: '+left),el('div','Gastos: '+used),el('div','Total por dia: '+total),el('small',real?'Valores dados pelo serviço':'Estimativa (contada por esta app)'),el('div',cold(p.id)?'⏳ Em recuperação até cerca das '+new Date(u).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}):'✅ Disponível'));
+  if(!real){const l=el('label','Mudar total: '),i=el('input');i.type='number';i.min=1;i.value=total;i.style.width='100px';i.onchange=()=>{if(+i.value>0){LIM[p.id]=+i.value;localStorage.lim=JSON.stringify(LIM)}showStats()};l.append(i);d.append(l)}
+  return d});
+ const t=el('p','Ao todo: restam '+sum[0]+' · gastos '+sum[1]+' · total '+sum[2]);t.style.fontWeight=700;
+ $('sl').replaceChildren(t,...cards)}
+async function openStats(){showStats();$('stats').showModal();
+ if(K.or)try{const j=await api('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+K.or}});ORQ=(j.data||j).free_model_daily_requests||j.free_model_daily_requests||null;showStats()}catch(e){}}
+$('ver').onclick=openStats;$('fechar').onclick=()=>$('stats').close();
+setInterval(()=>$('stats').open&&document.activeElement.type!='number'&&showStats(),15000);
+async function api(url,opt){const r=await fetch(url,{...opt,signal:AbortSignal.timeout(60000)});if(url.includes('groq.com/openai/v1/chat')){const l=r.headers.get('x-ratelimit-limit-requests'),m=r.headers.get('x-ratelimit-remaining-requests');if(l&&m){st().groq={l:+l,r:+m};keep()}}
+ if(!r.ok){const e=Error('erro '+r.status);e.status=r.status;e.wait=+r.headers.get('retry-after')||0;throw e}return r.json()}
 async function models(id){
  if(id=='or')return['openrouter/free'];
  if(id=='gemini'){const j=await api('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':K.gemini}});

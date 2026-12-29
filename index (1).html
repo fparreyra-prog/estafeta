@@ -1,0 +1,112 @@
+<!doctype html><html lang="pt-PT"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Estafeta IA</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#10222b">
+<style>
+:root{--bg:#f3f7f8;--card:#fff;--ink:#10222b;--line:#cfdde1;--go:#ffc247;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10222b;--card:#1a323d;--ink:#e8f1f3;--line:#31505c;color-scheme:dark}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header,footer{display:flex;gap:6px;padding:8px;flex-wrap:wrap;align-items:center}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.go{background:var(--go);color:#10222b;border-color:var(--go);font-weight:600}
+#chats{flex:1;min-width:90px}#ais{display:flex;gap:4px;width:100%}
+#ais span{flex:1;text-align:center;font-size:13px;border-bottom:4px solid var(--line)}#ais .on{border-color:var(--go);font-weight:700}
+main{flex:1;overflow:auto;padding:8px;width:100%;max-width:800px;margin:auto}
+.m{background:var(--card);border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.user{margin-left:12%;border:1px solid var(--go)}.m img{max-width:100%;display:block;border-radius:8px}
+pre{background:#0a171d;color:#e8f1f3;padding:10px;border-radius:8px;overflow:auto;white-space:pre}small{opacity:.7;display:block}
+textarea{flex:1;resize:none;min-width:120px}
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(94vw,500px)}
+dialog input{width:100%;margin:4px 0}a{color:inherit}
+</style></head><body>
+<header><select id="chats"></select><button id="novo">Nova</button><button id="del">Apagar</button><button id="cfg">Chaves</button><button id="ver">Estado</button><button id="inst" class="go">Instalar</button><div id="ais"></div></header>
+<main id="log"></main>
+<footer><small id="st"></small><label><button id="foto">Foto</button><input id="file" type="file" accept="image/*" hidden></label><button id="img">Criar imagem</button><textarea id="txt" rows="2" placeholder="Escreve aqui"></textarea><button id="send" class="go">Enviar</button></footer>
+<dialog id="dlg"><h3>As tuas chaves</h3><p>Ficam guardadas só neste aparelho. Nunca as coloques no GitHub.</p><div id="keys"></div><button id="ok" class="go">Guardar</button></dialog>
+<dialog id="stats"><h3>Estado das IAs</h3><div id="sl"></div><p><small>Conta só os pedidos deste aparelho, hoje. A hora de recuperação é uma estimativa: se o limite for o diário, pode demorar até ao dia seguinte.</small></p><button id="fechar" class="go">Voltar</button></dialog>
+<script>
+const P=[
+{id:'gemini',n:'Gemini',url:'https://aistudio.google.com/apikey',h:'Entra com a conta Google, carrega em "Create API key" e copia.'},
+{id:'groq',n:'Groq',url:'https://console.groq.com/keys',h:'Cria conta, carrega em "Create API Key" e copia logo (só aparece uma vez).'},
+{id:'or',n:'OpenRouter',url:'https://openrouter.ai/keys',h:'Cria conta, carrega em "Create Key" e copia. Não precisas de comprar créditos.'},
+{id:'poll',n:'Imagens (opcional)',url:'https://enter.pollinations.ai',h:'Só para criar imagens.'}];
+const $=id=>document.getElementById(id),el=(t,x,c)=>{const e=document.createElement(t);if(x)e.textContent=x;if(c)e.className=c;return e};
+let K={},chats=[],cur=0,photo=null,busy=false,active='';
+try{K=JSON.parse(localStorage.keys||'{}')}catch(e){}
+let db;const idb=(mode,f)=>new Promise((ok,no)=>{const r=f(db.transaction('s',mode).objectStore('s'));r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const save=()=>db&&idb('readwrite',s=>s.put(chats,'chats')).catch(()=>$('st').textContent='Não consegui guardar a conversa.');
+function draw(){
+ $('chats').replaceChildren(...chats.map((c,i)=>{const o=el('option',c.t);o.value=i;return o}));$('chats').value=cur;
+ $('ais').replaceChildren(...P.slice(0,3).map(p=>el('span',p.n+(K[p.id]?'':' (sem chave)'),active==p.id?'on':'')));
+ const L=$('log');L.replaceChildren();
+ for(const m of chats[cur].m){const d=el('div','','m '+m.r);
+  if(m.img){const i=el('img');i.src=m.img;i.alt='imagem';d.append(i);const a=el('a','Descarregar');a.href=m.img;a.download='imagem.jpg';a.target='_blank';d.append(a)}
+  m.c.split('```').forEach((s,i)=>{if(i%2){const code=s.replace(/^[\w+-]*\n/,'');const b=el('button','Copiar código');b.onclick=()=>navigator.clipboard.writeText(code);d.append(el('pre',code),b)}else if(s)d.append(el('span',s))});
+  if(m.by)d.append(el('small',m.by));L.append(d)}
+ L.scrollTop=L.scrollHeight}
+let S={};try{S=JSON.parse(localStorage.stats||'{}')}catch(e){}
+function st(){const d=new Date().toDateString();if(S.day!=d)S={day:d,n:{},ok:{},until:S.until||{}};return S}
+const keep=()=>localStorage.stats=JSON.stringify(S),cold=id=>(st().until[id]||0)>Date.now();
+const count=(k,id)=>{const x=st();x[k][id]=(x[k][id]||0)+1;keep()};
+function showStats(){$('sl').replaceChildren(...P.slice(0,3).map(p=>{const x=st(),d=el('div'),u=x.until[p.id];
+ d.append(el('h4',p.n),el('div','Pedidos hoje: '+(x.n[p.id]||0)+' (com resposta: '+(x.ok[p.id]||0)+')'),el('div',!K[p.id]?'Sem chave':cold(p.id)?'Em recuperação até cerca das '+new Date(u).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}):'Disponível'));return d}))}
+$('ver').onclick=()=>{showStats();$('stats').showModal()};$('fechar').onclick=()=>$('stats').close();
+setInterval(()=>$('stats').open&&showStats(),15000);
+async function api(url,opt){const r=await fetch(url,{...opt,signal:AbortSignal.timeout(60000)});if(!r.ok){const e=Error('erro '+r.status);e.status=r.status;e.wait=+r.headers.get('retry-after')||0;throw e}return r.json()}
+async function models(id){
+ if(id=='or')return['openrouter/free'];
+ if(id=='gemini'){const j=await api('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':K.gemini}});
+  const l=j.models.map(m=>m.name.replace('models/','')).filter(n=>/flash|hydrogen/.test(n)&&!/image|tts|live|audio|embed/.test(n)).sort().reverse();
+  return[...new Set([...l.filter(n=>n=='gemini-4-hydrogen'),...l])].slice(0,4)}
+ const j=await api('https://api.groq.com/openai/v1/models',{headers:{Authorization:'Bearer '+K.groq}});
+ const l=j.data.map(m=>m.id).filter(n=>!/whisper|guard|tts|orpheus|compound/.test(n));
+ return l.sort((a,b)=>b.includes('gpt-oss-120b')-a.includes('gpt-oss-120b')).slice(0,3)}
+const SYS='Responde em português de Portugal. Sê correto, admite quando não sabes e diz claramente quando o utilizador está errado. Ajudas também com Luau/Roblox.';
+async function ask(id,model,h){
+ if(id=='gemini'){const contents=h.map(m=>({role:m.r=='user'?'user':'model',parts:[{text:m.c||'.'},...(m.r=='user'&&m.img?[{inline_data:{mime_type:'image/jpeg',data:m.img.split(',')[1]}}]:[])]}));
+  const j=await api(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{method:'POST',headers:{'x-goog-api-key':K.gemini,'Content-Type':'application/json'},body:JSON.stringify({contents,systemInstruction:{parts:[{text:SYS}]}})});
+  return j.candidates[0].content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('')}
+ const messages=[{role:'system',content:SYS},...h.map(m=>({role:m.r,content:id=='or'&&m.r=='user'&&m.img?[{type:'text',text:m.c||'.'},{type:'image_url',image_url:{url:m.img}}]:m.c||'.'}))];
+ const j=await api(id=='groq'?'https://api.groq.com/openai/v1/chat/completions':'https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+K[id],'Content-Type':'application/json'},body:JSON.stringify({model,messages})});
+ return j.choices[0].message.content}
+async function send(){
+ const t=$('txt').value.trim();if(busy||(!t&&!photo))return;
+ if(!P.slice(0,3).some(p=>K[p.id]))return $('dlg').showModal();
+ busy=true;const c=chats[cur];c.m.push({r:'user',c:t,img:photo});if(c.m.length==1)c.t=t.slice(0,30)||'Foto';
+ const hasImg=!!photo;photo=null;$('foto').textContent='Foto';$('txt').value='';draw();save();
+ const h=c.m.slice(-20).filter(m=>!m.gen),fails=[];let done=false;
+ const list=P.slice(0,3);
+ for(const p of [...list.filter(p=>!cold(p.id)),...list.filter(p=>cold(p.id))]){let wait=0;if(done)break;if(!K[p.id]||(hasImg&&p.id=='groq'))continue;
+  active=p.id;draw();$('st').textContent='A perguntar ao '+p.n+'…';
+  try{for(const model of await models(p.id)){try{count('n',p.id);const a=await ask(p.id,model,h);if(!a)throw Error('resposta vazia');c.m.push({r:'assistant',c:a,by:p.n+' ('+model+')'});done=true;count('ok',p.id);delete S.until[p.id];keep();break}catch(e){if(e.status==429)wait=Math.max(wait,e.wait||300);fails.push(p.n+' '+model+': '+e.message)}}}
+  catch(e){if(e.status==429)wait=e.wait||300;fails.push(p.n+': '+e.message)}
+  if(!done&&wait){st().until[p.id]=Date.now()+wait*1000;keep()}}
+ $('st').textContent=done?'':'Nenhuma respondeu. '+fails.slice(-3).join('; ')+'. Erro 429 é limite: tenta mais tarde.';
+ busy=false;draw();save()}
+$('send').onclick=send;
+$('img').onclick=async()=>{const t=$('txt').value.trim();if(!t)return $('st').textContent='Escreve o que queres ver e carrega em Criar imagem.';
+ $('st').textContent='A criar imagem…';const q=encodeURIComponent(t);
+ try{const r=await fetch(K.poll?`https://gen.pollinations.ai/image/${q}?model=flux&key=${K.poll}`:`https://image.pollinations.ai/prompt/${q}`);if(!r.ok)throw 0;
+  const u=await shrink(await r.blob());chats[cur].m.push({r:'assistant',c:t,img:u,gen:true});$('txt').value='';$('st').textContent='';draw();save()}
+ catch(e){$('st').textContent='Não consegui criar a imagem. Confirma a chave de imagens em Chaves.'}};
+async function shrink(blob){const b=await createImageBitmap(blob),k=Math.min(1,1024/Math.max(b.width,b.height)),v=document.createElement('canvas');v.width=b.width*k;v.height=b.height*k;v.getContext('2d').drawImage(b,0,0,v.width,v.height);return v.toDataURL('image/jpeg',.75)}
+$('foto').onclick=()=>$('file').click();
+$('file').onchange=async e=>{if(e.target.files[0]){photo=await shrink(e.target.files[0]);$('foto').textContent='Foto pronta ✓'}e.target.value=''};
+const nova=()=>{chats.unshift({t:'Nova conversa',m:[]});cur=0;draw()};
+$('novo').onclick=()=>{if(!busy)nova()};$('chats').onchange=e=>{if(!busy){cur=+e.target.value}draw()};
+let armed=0;$('del').onclick=()=>{if(busy)return;if(Date.now()-armed>3000){armed=Date.now();return $('st').textContent='Carrega outra vez em Apagar para confirmar.'}chats.splice(cur,1);cur=0;armed=0;$('st').textContent='';chats.length?draw():nova();save()};
+$('cfg').onclick=()=>$('dlg').showModal();
+for(const p of P){const d=el('div'),a=el('a','Abrir a página da chave'),i=el('input'),b=el('button','Testar'),s=el('small',p.h);
+ a.href=p.url;a.target='_blank';i.type='password';i.placeholder='Cola aqui a chave';i.id='k_'+p.id;i.value=K[p.id]||'';
+ i.oninput=()=>{K[p.id]=i.value.trim();localStorage.keys=JSON.stringify(K)};d.append(el('h4',p.n),s,a,i);
+ if(p.id!='poll'){d.append(b);b.onclick=async()=>{s.textContent='A testar…';try{if(p.id=='or')await api('https://openrouter.ai/api/v1/key',{headers:{Authorization:'Bearer '+K.or}});else await models(p.id);s.textContent='A chave funciona ✓'}catch(e){s.textContent='Não funcionou ('+e.message+'). Copia a chave toda.'}}}
+ $('keys').append(d)}
+$('ok').onclick=()=>{$('dlg').close();draw()};
+let prompt_;addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e});
+$('inst').onclick=()=>{if(prompt_){prompt_.prompt();prompt_=null}else $('st').textContent='iPhone: no Safari, Partilhar > Adicionar ao ecrã principal. Android/PC: menu do Chrome ou Edge > Instalar aplicação.'};
+if(matchMedia('(display-mode: standalone)').matches)$('inst').hidden=true;
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+const r=indexedDB.open('estafeta',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');
+r.onsuccess=async()=>{db=r.result;chats=await idb('readonly',s=>s.get('chats'))||[];chats.length?draw():nova()};
+r.onerror=()=>nova();
+</script></body></html>
